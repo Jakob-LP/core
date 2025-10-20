@@ -448,6 +448,44 @@ class AuthManager:
                 modules[module_id] = module.name
         return modules
 
+    def check_valid_token(
+        self,
+        user: models.User,
+        token_type: str | None = None,
+        client_name: str | None = None,
+        client_id: str | None = None,
+    ) -> None:
+        """Helper function to raise errors based on token_type."""
+        if user.system_generated != (token_type == models.TOKEN_TYPE_SYSTEM):
+            raise ValueError(
+                "System generated users can only have system type refresh tokens"
+            )
+
+        if token_type == models.TOKEN_TYPE_NORMAL and client_id is None:
+            raise ValueError("Client is required to generate a refresh token.")
+
+        if (
+            token_type == models.TOKEN_TYPE_LONG_LIVED_ACCESS_TOKEN
+            and client_name is None
+        ):
+            raise ValueError("Client_name is required for long-lived access token")
+
+    def client_has_long_lived_token(
+        self,
+        user: models.User,
+        token_type: str | None = None,
+        client_name: str | None = None,
+    ) -> bool:
+        """Return true if client has long lived access token."""
+        if token_type == models.TOKEN_TYPE_LONG_LIVED_ACCESS_TOKEN:
+            for token in user.refresh_tokens.values():
+                if (
+                    token.client_name == client_name
+                    and token.token_type == models.TOKEN_TYPE_LONG_LIVED_ACCESS_TOKEN
+                ):
+                    return True
+        return False
+
     async def async_create_refresh_token(
         self,
         user: models.User,
@@ -479,29 +517,11 @@ class AuthManager:
         else:
             expire_at = None
 
-        if user.system_generated != (token_type == models.TOKEN_TYPE_SYSTEM):
-            raise ValueError(
-                "System generated users can only have system type refresh tokens"
-            )
-
-        if token_type == models.TOKEN_TYPE_NORMAL and client_id is None:
-            raise ValueError("Client is required to generate a refresh token.")
-
-        if (
-            token_type == models.TOKEN_TYPE_LONG_LIVED_ACCESS_TOKEN
-            and client_name is None
-        ):
-            raise ValueError("Client_name is required for long-lived access token")
+        self.check_valid_token(user, token_type, client_name, client_id)
 
         if token_type == models.TOKEN_TYPE_LONG_LIVED_ACCESS_TOKEN:
-            for token in user.refresh_tokens.values():
-                if (
-                    token.client_name == client_name
-                    and token.token_type == models.TOKEN_TYPE_LONG_LIVED_ACCESS_TOKEN
-                ):
-                    # Each client_name can only have one
-                    # long_lived_access_token type of refresh token
-                    raise ValueError(f"{client_name} already exists")
+            if self.client_has_long_lived_token(user, token_type, client_name):
+                raise ValueError(f"{client_name} already exists")
 
         return await self._store.async_create_refresh_token(
             user,
